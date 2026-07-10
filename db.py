@@ -89,11 +89,13 @@ INSERT INTO leads (nombre, telefono, servicio_codigo, servicio_nombre,
 VALUES (%(nombre)s, %(telefono)s, %(servicio_codigo)s, %(servicio_nombre)s,
         %(plan_codigo)s, %(plan_nombre)s, %(moneda)s, %(monto)s, %(periodicidad)s, %(consentimiento)s)
 ON CONFLICT (telefono, plan_codigo) DO UPDATE
-   SET nombre        = EXCLUDED.nombre,
-       consentimiento = EXCLUDED.consentimiento,
-       notas         = COALESCE(leads.notas, '') || ' [reconsulto el ' || to_char(now(), 'DD/MM/YYYY HH24:MI') || ']'
+   SET nombre         = EXCLUDED.nombre,
+       consentimiento = EXCLUDED.consentimiento
 RETURNING id, (xmax = 0) AS es_nuevo
 """
+# `notas` queda libre para el equipo de ventas. Que el cliente haya vuelto a
+# consultar ya se deduce de actualizado_en > creado_en, sin ensuciar el campo:
+# concatenar una linea por reconsulta lo hacia crecer sin limite.
 
 
 def registrar_lead(lead: Lead) -> tuple[int, bool]:

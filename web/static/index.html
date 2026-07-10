@@ -80,15 +80,29 @@
 <script>
 const $ = (id) => document.getElementById(id);
 
+// FastAPI devuelve `detail` como texto en nuestros HTTPException, pero como
+// lista de objetos cuando falla la validación de Pydantic. Sin esto, el
+// usuario vería "[object Object]".
+function mensajeDeError(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map(d => d.msg || "Dato inválido").join("\n");
+  return "No se pudo contactar al servidor.";
+}
+
 async function api(ruta, cuerpo) {
-  const r = await fetch(ruta, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(cuerpo),
-  });
+  let r;
+  try {
+    r = await fetch(ruta, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(cuerpo),
+    });
+  } catch {
+    throw new Error("Sin conexión con el servidor. Revise su red.");
+  }
   const datos = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(datos.detail || "No se pudo contactar al servidor.");
+  if (!r.ok) throw new Error(mensajeDeError(datos.detail));
   return datos;
 }
 

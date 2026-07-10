@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import logging
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +38,7 @@ def _para_celda(valor: object) -> object:
     return sanear_para_excel(valor)
 
 
-def exportar_leads(filas: list[tuple], destino: str | Path) -> Path:
+def _construir_libro(filas: list[tuple]) -> Workbook:
     wb = Workbook()
     ws = wb.active
     ws.title = "Prospectos"
@@ -65,7 +66,24 @@ def exportar_leads(filas: list[tuple], destino: str | Path) -> Path:
         for celda in fila:
             celda.number_format = "DD/MM/YYYY HH:MM"
 
+    return wb
+
+
+def exportar_leads(filas: list[tuple], destino: str | Path) -> Path:
+    """Guarda en disco. Lo usa la app de escritorio, con ruta elegida por el usuario."""
     destino = Path(destino)
-    wb.save(destino)
+    _construir_libro(filas).save(destino)
     log.info("Exportadas %d filas a %s", len(filas), destino)
     return destino
+
+
+def exportar_bytes(filas: list[tuple]) -> bytes:
+    """Genera el .xlsx en memoria.
+
+    La version web no puede escribir un temporal de nombre fijo: dos
+    administradores exportando a la vez se pisan el archivo entre si.
+    """
+    buffer = io.BytesIO()
+    _construir_libro(filas).save(buffer)
+    log.info("Exportadas %d filas en memoria", len(filas))
+    return buffer.getvalue()

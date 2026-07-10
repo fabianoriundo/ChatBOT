@@ -14,8 +14,9 @@ import logging
 import os
 import secrets
 import sys
+import threading
 import time
-from collections import defaultdict
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
@@ -47,23 +48,66 @@ USUARIO_ADMIN = os.getenv("ADMIN_USER", "admin").strip()
 serializador = URLSafeSerializer(SECRETO, salt="conversacion")
 COOKIE = "buho_sesion"
 
-app = FastAPI(title="ChatBot Digital Buho", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def ciclo_de_vida(_: FastAPI):
+    try:
+        db.inicializar_esquema()
+        enviados, _restantes = db.reintentar_pendientes()
+        if enviados:
+            log.info("Sincronizados %d prospecto(s) pendientes", enviados)
+    except Exception:
+        # Arrancar igual: la cola local recoge los prospectos hasta que vuelva la base.
+        log.exception("La base de datos no respondio al arrancar")
+    if not CLAVE_ADMIN:
+        log.warning("ADMIN_PASSWORD no definido: /admin devolvera 503")
+    yield
+
+
+app = FastAPI(title="ChatBot Digital Buho", docs_url=None, redoc_url=None, lifespan=ciclo_de_vida)
 
 
 # --------------------------------------------------------------- rate limit --
 
-_peticiones: dict[str, list[float]] = defaultdict(list)
+_peticiones: dict[str, list[float]] = {}
+_candado = threading.Lock()
+_ultima_purga = 0.0
 LIMITE, VENTANA_S = 40, 60
 
 
+def _ip_cliente(request: Request) -> str:
+    # request.client puede ser None (por ejemplo con TestClient o tras un proxy raro).
+    reenviada = request.headers.get("x-forwarded-for", "")
+    if reenviada:
+        return reenviada.split(",")[0].strip()
+    return request.client.host if request.client else "desconocida"
+
+
 def limitar(request: Request) -> None:
-    """Evita que un bot inunde la tabla de prospectos desde una sola IP."""
-    ip = (request.headers.get("x-forwarded-for", "") or request.client.host).split(",")[0].strip()
+    """Evita que un bot inunde la tabla de prospectos desde una sola IP.
+
+    En memoria y por proceso: suficiente para un despliegue de un worker.
+    Con varias instancias haria falta Redis.
+    """
+    global _ultima_purga
+    ip = _ip_cliente(request)
     ahora = time.time()
-    _peticiones[ip] = [t for t in _peticiones[ip] if ahora - t < VENTANA_S]
-    if len(_peticiones[ip]) >= LIMITE:
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiadas peticiones. Espere un momento.")
-    _peticiones[ip].append(ahora)
+
+    # Los endpoints corren en el threadpool de FastAPI (son `def`, no `async def`),
+    # asi que varios hilos tocan este diccionario a la vez.
+    with _candado:
+        # Sin esta purga, cada IP vista queda en memoria para siempre.
+        if ahora - _ultima_purga > VENTANA_S:
+            for otra in [k for k, v in _peticiones.items() if not v or ahora - v[-1] > VENTANA_S]:
+                del _peticiones[otra]
+            _ultima_purga = ahora
+
+        recientes = [t for t in _peticiones.get(ip, ()) if ahora - t < VENTANA_S]
+        if len(recientes) >= LIMITE:
+            _peticiones[ip] = recientes
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Demasiadas peticiones. Espere un momento.")
+        recientes.append(ahora)
+        _peticiones[ip] = recientes
 
 
 # ------------------------------------------------------------------ sesiones --
@@ -229,9 +273,9 @@ def admin(_: str = Depends(solo_admin)):
 
 @app.get("/admin/export.xlsx")
 def admin_export(_: str = Depends(solo_admin)):
-    ruta = exportar.exportar_leads(db.listar_leads(), AQUI / "_export_tmp.xlsx")
-    datos = ruta.read_bytes()
-    ruta.unlink(missing_ok=True)
+    # En memoria: un temporal de nombre fijo hace que dos exportaciones
+    # simultaneas se pisen el archivo entre si.
+    datos = exportar.exportar_bytes(db.listar_leads())
     return StreamingResponse(
         io.BytesIO(datos),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -245,19 +289,5 @@ def _escapar(v: object) -> str:
     return escape(str(v))
 
 
-# ------------------------------------------------------------------ arranque --
-
-@app.on_event("startup")
-def arranque() -> None:
-    try:
-        db.inicializar_esquema()
-        enviados, _ = db.reintentar_pendientes()
-        if enviados:
-            log.info("Sincronizados %d prospecto(s) pendientes", enviados)
-    except Exception:
-        log.exception("La base de datos no respondio al arrancar")
-    if not CLAVE_ADMIN:
-        log.warning("ADMIN_PASSWORD no definido: /admin devolvera 503")
-
-
+# El montaje va al final: las rutas declaradas arriba tienen prioridad sobre "/".
 app.mount("/", StaticFiles(directory=AQUI / "static", html=True), name="static")
