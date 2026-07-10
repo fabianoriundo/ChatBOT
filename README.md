@@ -50,14 +50,17 @@ python -m pytest test_validacion.py -v
 Para cambiar una tarifa se edita **solo** `catalogo.py`. Los menús y las
 cotizaciones se generan a partir de él, en ambas interfaces.
 
-## Despliegue de pruebas
+## Despliegue
 
-`render.yaml` está listo para [Render](https://render.com) (plan gratuito):
+`render.yaml` está listo para [Render](https://render.com), plan gratuito:
 
-1. Cree un repositorio **nuevo** solo con esta carpeta (ver advertencia abajo).
-2. En Render: *New → Blueprint* y apunte al repositorio.
-3. Cargue `DATABASE_URL` y `ADMIN_PASSWORD` en el panel. `SESSION_SECRET` se
-   genera solo.
+1. En Render: *New → Blueprint* y apunte a este repositorio.
+2. Cargue `DATABASE_URL` y `ADMIN_PASSWORD` cuando se lo pida.
+   `SESSION_SECRET` se genera solo.
+
+La versión de Python se fija en `.python-version`. No use `PYTHON_VERSION`:
+exige el número de parche exacto y el build falla si esa compilación no está
+disponible.
 
 Para compartir en minutos sin desplegar, un túnel temporal a su máquina:
 
@@ -66,7 +69,20 @@ uvicorn web.app:app --port 8000
 cloudflared tunnel --url http://localhost:8000
 ```
 
-También hay `Dockerfile` y `Procfile` si prefiere Fly.io o Railway.
+### Por qué no Vercel
+
+Esta aplicación necesita un proceso que viva entre peticiones. En un entorno
+serverless se rompen tres cosas:
+
+- La cola de respaldo (`leads_pendientes.jsonl`) no puede escribirse: el
+  sistema de archivos es de solo lectura salvo `/tmp`, que además es efímero
+  y no se comparte entre instancias. Se perderían prospectos en silencio.
+- `inicializar_esquema()` correría en cada arranque en frío, ejecutando DDL
+  contra la base decenas de veces al día.
+- El limitador de peticiones vive en memoria y dejaría de limitar.
+
+`Dockerfile` y `Procfile` sirven para Fly.io o Railway, que sí ejecutan
+procesos persistentes.
 
 ## Decisiones de diseño
 

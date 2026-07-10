@@ -7,9 +7,10 @@ services:
     buildCommand: pip install -r requirements-web.txt
     startCommand: uvicorn web.app:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
+    # La version de Python se fija en .python-version (3.13). No se usa
+    # PYTHON_VERSION porque exige el numero de parche exacto y el build
+    # falla si esa compilacion no esta disponible en Render.
     envVars:
-      - key: PYTHON_VERSION
-        value: "3.13.3"
       # Se cargan desde el panel de Render, nunca desde el repositorio.
       - key: DATABASE_URL
         sync: false
