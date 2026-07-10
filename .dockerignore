@@ -1,0 +1,10 @@
+.env
+.git
+__pycache__
+*.pyc
+*.xlsx
+*.db
+chatbot.log
+leads_pendientes.jsonl
+.venv
+venv

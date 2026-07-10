@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChatBot Digital Búho</title>
+<style>
+  :root { --azul:#1f4e78; --claro:#eaf4ff; --verde:#28a745; }
+  * { box-sizing:border-box; }
+  /* 100dvh y no 100vh: en moviles la barra del navegador se contrae y 100vh
+     empuja la caja de escritura fuera de la pantalla. */
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+         background:var(--claro); display:flex; justify-content:center; padding:1rem;
+         height:100dvh; overflow:hidden; }
+  .app { width:100%; max-width:560px; background:#fff; border-radius:14px;
+         box-shadow:0 4px 24px #0002; display:flex; flex-direction:column;
+         overflow:hidden; max-height:100%; }
+  @media (max-width:600px) { body { padding:0; } .app { border-radius:0; } }
+  header { background:var(--azul); color:#fff; padding:1rem; text-align:center; }
+  header h1 { margin:0; font-size:1.1rem; letter-spacing:.5px; }
+  header small { opacity:.8; }
+
+  #registro { padding:1.25rem; display:flex; flex-direction:column; gap:.7rem; }
+  input[type=text] { padding:.7rem; border:1px solid #ccd; border-radius:8px; font-size:1rem; width:100%; }
+  input[type=text]:focus { outline:2px solid var(--azul); border-color:transparent; }
+  .aviso { display:flex; gap:.5rem; font-size:.78rem; color:#445; line-height:1.35; }
+  button { cursor:pointer; border:0; border-radius:8px; font-weight:600; }
+  .primario { background:var(--azul); color:#fff; padding:.8rem; font-size:1rem; }
+  .primario:disabled { opacity:.5; cursor:not-allowed; }
+  .error { color:#b00020; font-size:.82rem; min-height:1.1em; white-space:pre-line; }
+
+  #conversacion { display:none; flex-direction:column; flex:1; min-height:0; }
+  /* min-height:0 es lo que permite que sea este contenedor el que haga scroll,
+     y no la pagina entera. */
+  #mensajes { flex:1; min-height:0; overflow-y:auto; padding:1rem;
+              display:flex; flex-direction:column; gap:.6rem; }
+  .burbuja { max-width:85%; padding:.65rem .85rem; border-radius:12px; white-space:pre-wrap;
+             font-size:.9rem; line-height:1.4; word-break:break-word; }
+  .bot { background:#eef2f7; align-self:flex-start; border-bottom-left-radius:3px; }
+  .cliente { background:var(--azul); color:#fff; align-self:flex-end; border-bottom-right-radius:3px; }
+  .escribiendo { font-style:italic; opacity:.6; }
+
+  #servicios { display:flex; flex-wrap:wrap; gap:.4rem; padding:.6rem 1rem; border-top:1px solid #eee; }
+  #servicios button { background:#e3edf7; color:var(--azul); padding:.45rem .7rem; font-size:.8rem; }
+  #servicios button:hover { background:#cfe0f0; }
+
+  #barra { display:flex; gap:.5rem; padding:.8rem 1rem 1rem; border-top:1px solid #eee; }
+  #barra button { background:var(--verde); color:#fff; padding:0 1.1rem; }
+</style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <h1>🦉 CHATBOT DIGITAL BÚHO</h1>
+    <small>Asistente comercial</small>
+  </header>
+
+  <section id="registro">
+    <input id="nombre" type="text" placeholder="Nombre completo" autocomplete="name" maxlength="120">
+    <input id="telefono" type="text" placeholder="Teléfono (ej. +51 987 654 321)" autocomplete="tel" maxlength="40">
+    <label class="aviso">
+      <input id="consentimiento" type="checkbox">
+      <span>Autorizo a Digital Búho a almacenar mi nombre y teléfono con la finalidad de ser
+            contactado por un asesor comercial (Ley 29733).</span>
+    </label>
+    <div class="error" id="error"></div>
+    <button class="primario" id="btn-ingresar">Ingresar al chat</button>
+  </section>
+
+  <section id="conversacion">
+    <div id="mensajes"></div>
+    <div id="servicios"></div>
+    <div id="barra">
+      <input id="entrada" type="text" placeholder="Escriba su respuesta..." maxlength="500" autocomplete="off">
+      <button id="btn-enviar">Enviar</button>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+async function api(ruta, cuerpo) {
+  const r = await fetch(ruta, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(cuerpo),
+  });
+  const datos = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(datos.detail || "No se pudo contactar al servidor.");
+  return datos;
+}
+
+function burbuja(texto, quien) {
+  const div = document.createElement("div");
+  div.className = `burbuja ${quien}`;
+  div.textContent = texto;            // textContent, no innerHTML: nada de inyección
+  $("mensajes").appendChild(div);
+  $("mensajes").scrollTop = $("mensajes").scrollHeight;
+  return div;
+}
+
+// Pequeña pausa para que la respuesta no aparezca de golpe.
+async function responde(promesa) {
+  const esperando = burbuja("escribiendo...", "bot");
+  esperando.classList.add("escribiendo");
+  try {
+    const datos = await promesa;
+    esperando.remove();
+    burbuja(datos.bot, "bot");
+  } catch (e) {
+    esperando.remove();
+    burbuja("⚠️ " + e.message, "bot");
+  }
+}
+
+$("btn-ingresar").onclick = async () => {
+  $("error").textContent = "";
+  $("btn-ingresar").disabled = true;
+  try {
+    const datos = await api("/api/ingresar", {
+      nombre: $("nombre").value,
+      telefono: $("telefono").value,
+      consentimiento: $("consentimiento").checked,
+    });
+    $("registro").style.display = "none";
+    $("conversacion").style.display = "flex";
+    burbuja(datos.bot, "bot");
+    await cargarServicios();
+    $("entrada").focus();
+  } catch (e) {
+    $("error").textContent = e.message;
+    $("btn-ingresar").disabled = false;
+  }
+};
+
+async function cargarServicios() {
+  const servicios = await (await fetch("/api/servicios")).json();
+  $("servicios").innerHTML = "";
+  for (const s of servicios) {
+    const b = document.createElement("button");
+    b.textContent = s.nombre;
+    b.onclick = () => responde(api("/api/servicio", { codigo: s.codigo }));
+    $("servicios").appendChild(b);
+  }
+}
+
+function enviar() {
+  const texto = $("entrada").value.trim();
+  if (!texto) return;
+  $("entrada").value = "";
+  burbuja(texto, "cliente");
+  responde(api("/api/mensaje", { texto }));
+}
+
+$("btn-enviar").onclick = enviar;
+$("entrada").addEventListener("keydown", (e) => { if (e.key === "Enter") enviar(); });
+[$("nombre"), $("telefono")].forEach(el =>
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter") $("btn-ingresar").click(); }));
+</script>
+</body>
+</html>
